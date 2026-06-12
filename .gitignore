@@ -1,0 +1,15 @@
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+.vscode/
+.idea/
+
+# Logs / temp
+*.log
+_audit.*
+_measure.*
+
+# Dependencies (none used — these apps are CDN-only, no build step)
+node_modules/

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hand Vision — see how the AI tracks your hand</title>
+
+  <style>
+    :root {
+      --accent: #56e08f;            /* green = "AI / detection" theme */
+      --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+      --accent-glow: color-mix(in srgb, var(--accent) 55%, transparent);
+      --amber: #ff9e3d;
+      --cyan: #4dd2ff;
+      --bg-deep: #03060d;
+      --panel-bg: linear-gradient(172deg, rgba(13, 20, 36, 0.92), rgba(6, 10, 19, 0.9));
+      --panel-border: rgba(125, 200, 255, 0.16);
+      --line: rgba(255, 255, 255, 0.08);
+      --chip: rgba(255, 255, 255, 0.035);
+      --text-hi: #e9f4ff;
+      --text-lo: #8298b2;
+      --ok: #56e08f;
+      --no: #5a6b82;
+      --font-display: 'Orbitron', 'Segoe UI', sans-serif;
+      --font-ui: 'Space Grotesk', 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+      --r-lg: 16px; --r-md: 11px; --r-sm: 7px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg-deep); color: var(--text-hi);
+      font-family: var(--font-ui); overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: var(--accent); color: #000; }
+
+    /* ===== layout: camera stage (left/main) + algorithm panel (right) ===== */
+    #app { display: grid; grid-template-columns: 1fr 380px; height: 100vh; }
+    @media (max-width: 1000px) { #app { grid-template-columns: 1fr 320px; } }
+
+    /* ---- camera stage ---- */
+    #stage { position: relative; overflow: hidden; background: #000; }
+    #cam {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; transform: scaleX(-1);
+      filter: brightness(0.7) saturate(0.95) contrast(1.05);
+    }
+    /* overlay canvas where dots + skeleton are drawn (NOT mirrored via CSS; we mirror in JS
+       so the number labels stay readable) */
+    #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    #stage-vignette {
+      position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 60%, rgba(2,4,10,0.6) 100%);
+    }
+
+    /* big floating gesture verdict on the camera */
+    #verdict-float {
+      position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 14px;
+      padding: 12px 26px; border-radius: 999px;
+      background: rgba(8, 14, 26, 0.72); border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px) saturate(140%); -webkit-backdrop-filter: blur(10px) saturate(140%);
+      box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+      font-family: var(--font-display); font-weight: 900; letter-spacing: 0.1em;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+    #verdict-float .v-emoji { font-size: 30px; line-height: 1; }
+    #verdict-float .v-name { font-size: 22px; color: var(--accent); text-shadow: 0 0 16px var(--accent-glow); }
+    #verdict-float.detected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 40px rgba(0,0,0,0.5); }
+
+    /* top-left badges on the stage */
+    #stage-badges {
+      position: absolute; top: 16px; left: 16px; display: flex; gap: 8px; flex-wrap: wrap;
+      font-family: var(--font-display); font-size: 10px; letter-spacing: 0.16em;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 11px; border-radius: 999px;
+      background: rgba(8,14,26,0.66); border: 1px solid var(--line);
+      color: var(--text-lo); text-transform: uppercase;
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    }
+    .badge b { color: var(--text-hi); font-variant-numeric: tabular-nums; }
+    .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--no); transition: background .3s, box-shadow .3s; }
+    body.hand-on .badge.live .dot { background: var(--accent); box-shadow: 0 0 9px var(--accent-glow); }
+    .badge.live b { color: var(--accent); }
+
+    /* ===== algorithm panel ===== */
+    #panel {
+      background: var(--panel-bg); border-left: 1px solid var(--panel-border);
+      overflow-y: auto; padding: 18px 16px 24px;
+      box-shadow: -18px 0 50px rgba(0,0,0,0.45);
+    }
+    #panel::-webkit-scrollbar { width: 7px; }
+    #panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 4px; }
+
+    .p-header { margin-bottom: 16px; }
+    .p-title { margin: 0; font-family: var(--font-display); font-weight: 900; font-size: 17px; letter-spacing: 0.1em; }
+    .p-title span { color: var(--accent); text-shadow: 0 0 14px var(--accent-glow); }
+    .p-sub { margin: 5px 0 0; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-lo); }
+
+    .sec { margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+    .sec:last-child { border-bottom: none; }
+    .sec-label {
+      margin: 0 0 10px; display: flex; align-items: center; gap: 8px;
+      font-family: var(--font-display); font-size: 9.5px; font-weight: 700;
+      letter-spacing: 0.22em; text-transform: uppercase; color: var(--text-lo);
+    }
+    .sec-label .num {
+      width: 18px; height: 18px; flex: 0 0 auto; display: grid; place-items: center;
+      border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+      font-size: 10px; font-family: var(--font-mono);
+    }
+    .sec-label::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+
+    /* primitive rows */
+    .rows { display: flex; flex-direction: column; gap: 6px; font-family: var(--font-mono); font-size: 12px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 8px; background: var(--chip); border-radius: var(--r-sm); }
+    .row .k { color: var(--text-lo); }
+    .row .v { color: var(--text-hi); font-variant-numeric: tabular-nums; }
+    .row .v.yes { color: var(--ok); }
+    .row .v.no { color: var(--no); }
+    .row.dim { opacity: 0.55; }
+
+    /* finger state chips */
+    .fingers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+    .finger {
+      text-align: center; padding: 8px 2px; border-radius: var(--r-sm);
+      background: var(--chip); border: 1px solid var(--line);
+      transition: border-color .2s, background .2s;
+    }
+    .finger .fn { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-lo); }
+    .finger .fs { margin-top: 3px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--no); }
+    .finger.ext { border-color: var(--accent); background: var(--accent-soft); }
+    .finger.ext .fs { color: var(--accent); }
+    .finger.ext .fn { color: var(--text-hi); }
+
+    /* gesture checklist */
+    .checklist { display: flex; flex-direction: column; gap: 5px; font-family: var(--font-mono); font-size: 11.5px; }
+    .check { display: flex; align-items: flex-start; gap: 8px; padding: 3px 4px; color: var(--text-lo); }
+    .check .mark { width: 15px; flex: 0 0 auto; text-align: center; font-weight: 700; color: var(--no); }
+    .check.pass { color: var(--text-hi); }
+    .check.pass .mark { color: var(--ok); }
+
+    .verdict-box {
+      margin-top: 12px; padding: 12px 14px; border-radius: var(--r-md);
+      background: var(--accent-soft); border: 1px solid var(--accent);
+      display: flex; align-items: center; gap: 12px;
+      font-family: var(--font-display); font-weight: 900; letter-spacing: 0.08em;
+    }
+    .verdict-box .vb-emoji { font-size: 26px; }
+    .verdict-box .vb-name { font-size: 18px; color: var(--accent); text-shadow: 0 0 12px var(--accent-glow); }
+    .verdict-box.idle { background: var(--chip); border-color: var(--line); }
+    .verdict-box.idle .vb-name { color: var(--text-lo); text-shadow: none; }
+
+    .hint { margin: 8px 0 0; font-size: 10.5px; line-height: 1.5; color: var(--text-lo); }
+    .legend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; font-size: 10.5px; }
+    .legend-grid .lg { display: flex; align-items: center; gap: 7px; color: var(--text-lo); }
+    .legend-grid .sw { width: 11px; height: 11px; border-radius: 50%; flex: 0 0 auto; }
+
+    /* loading */
+    #loading {
+      position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 22px; text-align: center; padding: 24px;
+      background: radial-gradient(ellipse at center, rgba(8,14,26,0.94), rgba(2,4,9,0.98));
+      transition: opacity 0.5s ease;
+    }
+    .orbit { position: relative; width: 70px; height: 70px; }
+    .orbit span { position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--accent); animation: spin 1.4s linear infinite; }
+    .orbit span:nth-child(2){ inset: 10px; border-top-color: var(--cyan); animation-duration: 1.9s; animation-direction: reverse; }
+    .orbit span:nth-child(3){ inset: 20px; border-top-color: var(--amber); animation-duration: 2.6s; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { margin: 0; max-width: 80vw; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-lo); }
+
+    @media (prefers-reduced-motion: reduce) { .orbit span { animation: none !important; } }
+    /* small screens: stack panel under camera */
+    @media (max-width: 720px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: 56vh 1fr; }
+      #panel { border-left: none; border-top: 1px solid var(--panel-border); }
+    }
+  </style>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+
+<body>
+  <div id="app">
+    <!-- ===== camera stage ===== -->
+    <div id="stage">
+      <video id="cam" autoplay playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="stage-vignette"></div>
+
+      <div id="stage-badges">
+        <span class="badge live"><span class="dot"></span> <span>Hand</span> <b id="badge-hand">—</b></span>
+        <span class="badge"><span>FPS</span> <b id="badge-fps">0</b></span>
+        <span class="badge"><span>Points</span> <b id="badge-pts">0 / 21</b></span>
+      </div>
+
+      <div id="verdict-float">
+        <span class="v-emoji" id="vf-emoji">🖐️</span>
+        <span class="v-name" id="vf-name">SHOW HAND</span>
+      </div>
+    </div>
+
+    <!-- ===== algorithm panel ===== -->
+    <aside id="panel">
+      <div class="p-header">
+        <h1 class="p-title">HAND<span>VISION</span></h1>
+        <p class="p-sub">Live · how the AI reads your hand</p>
+      </div>
+
+      <!-- step 1: landmarks -->
+      <section class="sec">
+        <h3 class="sec-label"><span class="num">1</span> 21 Landmarks (raw AI output)</h3>
+        <div class="rows" id="landmark-rows">
+          <div class="row dim"><span class="k">waiting for hand…</span><span class="v">—</span></div>
+        </div>
+        <div class="legend-grid" id="legend" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- step 2: primitives -->
+      <section class="sec">
+        <h3 class="sec-label"><span class="num">2</span> Measurements (our geometry)</h3>
+        <div class="rows" id="primitive-rows">
+          <div class="row"><span class="k">palmSize (ruler)</span><span class="v" id="m-palm">—</span></div>
+          <div class="row"><span class="k">pinchGap (thumb↔index)</span><span class="v" id="m-pinch">—</span></div>
+          <div class="row"><span class="k">openness (spread)</span><span class="v" id="m-open">—</span></div>
+        </div>
+        <h3 class="sec-label" style="margin-top:14px;">Per-finger: extended?</h3>
+        <div class="fingers" id="fingers">
+          <div class="finger" data-f="thumb"><div class="fn">Thumb</div><div class="fs">—</div></div>
+          <div class="finger" data-f="index"><div class="fn">Index</div><div class="fs">—</div></div>
+          <div class="finger" data-f="middle"><div class="fn">Mid</div><div class="fs">—</div></div>
+          <div class="finger" data-f="ring"><div class="fn">Ring</div><div class="fs">—</div></div>
+          <div class="finger" data-f="pinky"><div class="fn">Pinky</div><div class="fs">—</div></div>
+        </div>
+      </section>
+
+      <!-- step 3: decision -->
+      <section class="sec">
+        <h3 class="sec-label"><span class="num">3</span> Decision (checklist → verdict)</h3>
+        <div class="checklist" id="checklist">
+          <div class="check"><span class="mark">·</span><span>show a hand to begin</span></div>
+        </div>
+        <div class="verdict-box idle" id="verdict-box">
+          <span class="vb-emoji" id="vb-emoji">🖐️</span>
+          <div>
+            <div class="vb-name" id="vb-name">NO HAND</div>
+            <div style="font-size:10px; letter-spacing:0.04em; color:var(--text-lo); font-family:var(--font-ui); font-weight:400;" id="vb-desc">Raise your hand in front of the camera</div>
+          </div>
+        </div>
+        <p class="hint" id="vb-hint">Point · Pinch · Fist are the gestures the <b>Air Draw</b> app uses. Try them, plus open palm, thumbs-up, peace, OK, rock, call-me.</p>
+      </section>
+    </aside>
+  </div>
+
+  <!-- loading -->
+  <div id="loading">
+    <div class="orbit"><span></span><span></span><span></span></div>
+    <p id="loading-text">Loading the hand-tracking AI…</p>
+  </div>
+
+  <script src="vision.js"></script>
+</body>
+</html>
