@@ -1,66 +1,94 @@
-# Air Draw ✏️🖐️
+<div align="center">
 
-Draw glowing strokes **in the air** with your finger, on a full-screen mirrored webcam feed —
-plus a companion **visualizer** that shows you exactly how the AI sees and understands your hand.
+# ✏️ Air Draw
 
-Two standalone, single-page web apps. No build step, no installs — just a webcam and a browser
-(they load [MediaPipe Hands] from a CDN).
+**Draw glowing strokes in the air with your finger — your webcam is the canvas.**
 
-## The two apps
+Point to draw · Pinch to grab & move · Fist to undo
 
-| App | What it is | Folder |
+![Vanilla JS](https://img.shields.io/badge/vanilla_JS-no_frameworks-f7df1e?logo=javascript&logoColor=black)
+![MediaPipe Hands](https://img.shields.io/badge/MediaPipe-Hands_·_21_landmarks-00bfa5)
+![Canvas API](https://img.shields.io/badge/rendering-Canvas_2D_neon-ff9e3d)
+![No build](https://img.shields.io/badge/build_step-none-56e08f)
+
+*No installs · no API keys · no build — one webcam, one browser, two apps.*
+
+</div>
+
+---
+
+## 🗂️ What's inside
+
+| | App | What it does |
 |---|---|---|
-| **Air Draw** | Point your index finger to draw neon strokes; pinch a stroke to grab & move it; fist-hold to undo. | [`air-draw/`](air-draw/) |
-| **Hand Vision** | A visual *explainer*: shows the 21 hand-landmark dots, the skeleton, the live geometry, and the gesture it detects — with a step-by-step "why". Great for presenting the tech. | [`hand-vision/`](hand-vision/) |
+| ✏️ | **[Air Draw](air-draw/)** | A full-screen mirror where your **index finger is the pen**. Draw neon strokes mid-air, then physically **pinch-grab** them and move them around. Color swatches, width slider, undo/clear. |
+| 🔬 | **[Hand Vision](hand-vision/)** | The same engine, **X-rayed**: see the 21 landmark dots on your live hand, the skeleton, the geometry readouts, and a step-by-step checklist of *how* each gesture gets decided. Built for demos & presentations. |
+| 📐 | **[index.html](index.html)** | An interactive landing page — your mouse draws fading neon ink on it. The front door to both apps. |
 
-Both share the same engine (MediaPipe Hands + simple geometry); opposite purpose — one *draws*,
-the other *teaches*.
+> Same engine, opposite purpose: Air Draw **uses** the tech, Hand Vision **teaches** it.
+> The full plain-language explanation lives in **[hand-vision/CONCEPT.md](hand-vision/CONCEPT.md)**.
 
-## Gestures (Air Draw)
+## 🚀 Try it in 30 seconds
 
-- ☝️ **Point** (index out, others curled) → draw a stroke
-- 🤏 **Pinch** (thumb + index together) on a stroke → grab & move it
-- ✊ **Fist-hold** (~0.6 s) → undo the last stroke
-- Controls deck: 5 colors, width slider (2–16), Undo / Clear
-
-## Running
-
-`getUserMedia` needs a **secure context**, so you can't just double-click the HTML
-(`file://` is blocked). Serve over `http://localhost` — that qualifies as secure.
+The camera API needs a secure context, so serve over `localhost` (double-clicking the file won't work):
 
 ```bash
-# Air Draw
-cd air-draw && python -m http.server 8000
-#   → open http://localhost:8000
-
-# Hand Vision
-cd hand-vision && python -m http.server 8001
-#   → open http://localhost:8001
+git clone https://github.com/cooldudeayush/Air-Draw.git
+cd Air-Draw
+python -m http.server 8000
 ```
 
-Then allow the camera when prompted. (Any static server works: `npx serve`, `php -S localhost:8000`, etc.)
+Open **http://localhost:8000** → the landing page links to both apps. Allow the camera when asked.
+(Any static server works: `npx serve`, `php -S localhost:8000`, … — and it deploys as-is to Vercel / GitHub Pages, which serve over HTTPS so the camera works there too.)
 
-## How it works (in one breath)
+## 🖐️ Gestures
 
-The webcam sends ~30 frames/second to **MediaPipe Hands**, a pre-trained AI that marks **21 points**
-on your hand. Simple geometry on those points (distances, curls, a self-scaling "palm ruler") turns
-them into *intent* — pointing, pinching, a fist. Air Draw feeds that intent through a small state
-machine to draw reliably; Hand Vision puts the same math on screen so you can see it happening.
+| Gesture | Pose | In Air Draw |
+|---|---|---|
+| ☝️ **Point** | index out, middle+ring curled | the cursor "fixes", then your fingertip **draws** |
+| 🤏 **Pinch** | thumb + index tips together, *on a stroke* | **grab** it — move your hand, drop it anywhere |
+| ✊ **Fist** | hold ~0.6 s | **undo** the last stroke (with a charging arc) |
 
-See [`hand-vision/CONCEPT.md`](hand-vision/CONCEPT.md) for the full plain-language explanation,
-and [`plan.md`](plan.md) for the original Air Draw design/build plan.
+Hand Vision additionally recognizes & explains: 🖐️ open palm · 👍 thumbs-up · ✌️ peace · 👌 OK · 🤘 rock · 🤙 call-me.
 
-## Repo layout
+## 🔬 How it works
+
+```mermaid
+flowchart LR
+    A["📷 webcam<br/>~30 fps"] --> B["🧠 MediaPipe Hands<br/>21 landmarks per frame"]
+    B --> C["📐 geometry<br/>palm ruler · finger curls · pinch gap"]
+    C --> D["🚦 gesture FSM<br/>debounced intent"]
+    D --> E["✨ canvas<br/>3-pass neon ink"]
+```
+
+The AI only finds **where** the 21 points are — everything else is readable geometry:
+
+- **A self-scaling ruler.** Key measures (pinch gap, hand openness, thumbs-up height) are expressed in `palmSize` units (wrist → middle-finger base), so gestures work at any distance from the camera.
+- **Curl test.** A finger is *curled* when its tip sits closer to the wrist than its own middle knuckle — that comparison drives the finger states behind nearly every pose (the thumb gets its own sideways test against the palm center; fist/point/pinch add openness and pinch-gap checks).
+- **A state machine, not raw poses.** Drawing only starts/stops after a few confirming frames (debouncing), which is what kills accidental strokes and "release-flick" tails.
+- **One-Euro filtering.** Adaptive smoothing: steady when your hand moves slow (jitter hides), responsive when it moves fast (no lag).
+- **Two-canvas rendering.** Finished strokes are rasterized once to a static layer; only the live stroke, any grabbed stroke, and the cursor repaint at 60 fps — so 200 glowing strokes stay smooth.
+
+## 🗺️ Repo layout
 
 ```
-air-draw/      the drawing app  (index.html, draw.js, README.md)
-hand-vision/   the visualizer   (index.html, vision.js, CONCEPT.md, README.md)
-plan.md        Air Draw's design & phase-by-phase build plan
+index.html       interactive landing page (mouse-draw neon ink)
+air-draw/        the drawing app        → index.html · draw.js · README.md
+hand-vision/     the visual explainer   → index.html · vision.js · CONCEPT.md · README.md
+plan.md          Air Draw's original design & phase-by-phase build plan
 ```
 
-## Notes
+## 🛣️ Ideas for v2
 
-- Best in a recent Chromium-based browser (Chrome / Edge) with a webcam.
-- Pure front-end — no server code, no dependencies to install, no API keys.
+- Shape recognition / snap-to-shape · export to PNG/SVG
+- Two-hand mode · strokes that rescale with the window
+- A shared `gesture-core.js` powering both apps from one camera
 
-[MediaPipe Hands]: https://developers.google.com/mediapipe/solutions/vision/hand_landmarker
+## 🙌 Credits
+
+- Hand tracking by **[MediaPipe Hands](https://developers.google.com/mediapipe/solutions/vision/hand_landmarker)** (Google) — loaded from CDN.
+- Everything else is hand-rolled vanilla JS + Canvas 2D.
+
+<div align="center">
+<sub>Best in a recent Chromium-based browser (Chrome / Edge) with a webcam.</sub>
+</div>

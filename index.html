@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Air Draw + Hand Vision — draw in the air &amp; see how the AI tracks your hand</title>
+  <meta name="description" content="Draw glowing strokes in the air with your finger using webcam hand-tracking — plus a live visualizer of how the AI sees your hand. No installs, runs in the browser." />
+  <meta property="og:title" content="Air Draw ✏️ + Hand Vision 🔬 — webcam hand-tracking apps" />
+  <meta property="og:description" content="Webcam hand-tracking drawing app + a visual explainer of the 21 hand landmarks. MediaPipe Hands + vanilla JS, no build step." />
+  <meta name="theme-color" content="#03060d" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>✏️</text></svg>" />
+
+  <style>
+    /* ============================================================
+       Same design language as the two apps (control-deck theme).
+       Landing accent = Air Draw amber; Hand Vision card uses green.
+       ============================================================ */
+    :root {
+      --amber: #ff9e3d;
+      --green: #56e08f;
+      --cyan: #4dd2ff;
+      --bg-deep: #03060d;
+      --panel-bg: linear-gradient(172deg, rgba(15, 23, 41, 0.86), rgba(7, 11, 21, 0.82));
+      --panel-border: rgba(125, 200, 255, 0.14);
+      --line: rgba(255, 255, 255, 0.08);
+      --chip: rgba(255, 255, 255, 0.04);
+      --text-hi: #e9f4ff;
+      --text-lo: #7e92ab;
+      --font-display: 'Orbitron', 'Segoe UI', sans-serif;
+      --font-ui: 'Space Grotesk', 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+      --r-lg: 18px; --r-md: 12px; --r-sm: 8px;
+      --ease-snap: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      background: var(--bg-deep);
+      color: var(--text-hi);
+      font-family: var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    ::selection { background: var(--amber); color: #000; }
+
+    /* ---- layered background: ambient drift glow + ink canvas + vignette ---- */
+    #fx-ambient {
+      position: fixed; inset: -12%; z-index: 0; pointer-events: none;
+      background: radial-gradient(42% 52% at 18% 28%, rgba(80, 40, 255, 0.14), transparent 70%),
+                  radial-gradient(36% 46% at 82% 72%, rgba(0, 170, 255, 0.10), transparent 70%),
+                  radial-gradient(30% 40% at 60% 14%, rgba(255, 158, 61, 0.10), transparent 70%);
+      mix-blend-mode: screen;
+      animation: ambientDrift 28s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+    @keyframes ambientDrift {
+      from { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+      to   { transform: translate3d(1.5%, 1.2%, 0) scale(1.05); }
+    }
+    #ink {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none;
+      width: 100%; height: 100%;
+    }
+    #fx-vignette {
+      position: fixed; inset: 0; z-index: 2; pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 55%, rgba(2, 4, 10, 0.55) 100%);
+    }
+
+    /* ---- page content ---- */
+    #page {
+      position: relative; z-index: 3;
+      min-height: 100vh;
+      display: flex; flex-direction: column; align-items: center;
+      padding: clamp(28px, 5vh, 56px) 20px 26px;
+    }
+
+    /* hero */
+    .hero { text-align: center; margin-bottom: clamp(22px, 4vh, 44px); }
+    .hero-kicker {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: var(--chip); border: 1px solid var(--line);
+      font-family: var(--font-display); font-size: 10px; letter-spacing: 0.16em;
+      text-transform: uppercase; color: var(--text-lo);
+    }
+    .hero-kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px rgba(255, 158, 61, 0.55); animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: 0.35; } }
+    .hero h1 {
+      margin: 18px 0 10px;
+      font-family: var(--font-display); font-weight: 900;
+      font-size: clamp(40px, 7.5vw, 76px); letter-spacing: 0.1em; line-height: 1.05;
+    }
+    .hero h1 .a { color: var(--text-hi); }
+    .hero h1 .b { color: var(--amber); text-shadow: 0 0 28px rgba(255, 158, 61, 0.55); }
+    .hero p.tag {
+      margin: 0 auto; max-width: 560px;
+      font-size: clamp(14px, 1.8vw, 17px); line-height: 1.6; color: var(--text-lo);
+    }
+    .hero p.tag b { color: var(--text-hi); font-weight: 500; }
+    .hint {
+      margin: 16px auto 0; display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em;
+      color: var(--amber); opacity: 0.85;
+      transition: opacity 1.2s ease;
+    }
+    .hint.gone { opacity: 0; }
+    .hint .pen { display: inline-block; animation: penWiggle 2.2s ease-in-out infinite; }
+    @keyframes penWiggle { 0%,100% { transform: rotate(-8deg); } 50% { transform: rotate(10deg) translateY(-2px); } }
+
+    /* cards */
+    .cards {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 22px; width: min(960px, 100%);
+    }
+    @media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
+
+    .card {
+      --accent: var(--amber);
+      --mx: 50%; --my: 50%;
+      position: relative; display: flex; flex-direction: column; gap: 14px;
+      padding: 26px 26px 22px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: var(--r-lg);
+      text-decoration: none; color: var(--text-hi);
+      backdrop-filter: blur(12px) saturate(140%);
+      -webkit-backdrop-filter: blur(12px) saturate(140%);
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: transform 0.35s var(--ease-snap), border-color 0.3s, box-shadow 0.3s;
+      will-change: transform;
+      overflow: hidden;
+    }
+    .card.vision { --accent: var(--green); }
+    /* cursor-following inner highlight */
+    .card::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(220px circle at var(--mx) var(--my),
+                  color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%);
+      opacity: 0; transition: opacity 0.3s;
+    }
+    .card:hover::before, .card:focus-visible::before { opacity: 1; }
+    .card:hover, .card:focus-visible {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent),
+                  0 0 34px -6px color-mix(in srgb, var(--accent) 60%, transparent),
+                  0 22px 60px rgba(0, 0, 0, 0.6);
+      /* transparent outline is invisible normally but paints in forced-colors / High Contrast,
+         where box-shadows are stripped — keeps a visible keyboard focus ring there */
+      outline: 2px solid transparent; outline-offset: 2px;
+    }
+    .card:focus-visible { transform: translateY(-4px); }
+
+    .card-head { display: flex; align-items: center; gap: 14px; }
+    .card-ico {
+      width: 54px; height: 54px; flex: 0 0 auto; display: grid; place-items: center;
+      border-radius: var(--r-md);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+    }
+    .card-ico svg { width: 34px; height: 34px; }
+    .card h2 {
+      margin: 0; font-family: var(--font-display); font-weight: 900;
+      font-size: 21px; letter-spacing: 0.1em;
+    }
+    .card h2 span { color: var(--accent); text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent); }
+    .card .sub { margin: 3px 0 0; font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--text-lo); }
+    .card p.desc { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-lo); }
+    .card p.desc b { color: var(--text-hi); font-weight: 500; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 2px 0 4px; padding: 0; list-style: none; }
+    .chips li {
+      padding: 5px 11px; border-radius: 999px;
+      background: var(--chip); border: 1px solid var(--line);
+      font-family: var(--font-mono); font-size: 11px; color: var(--text-lo);
+      transition: border-color 0.25s, color 0.25s;
+    }
+    .card:hover .chips li { border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--text-hi); }
+
+    .launch {
+      margin-top: auto; display: inline-flex; align-items: center; gap: 8px;
+      font-family: var(--font-display); font-weight: 700; font-size: 12.5px;
+      letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent);
+    }
+    .launch .arrow { transition: transform 0.3s var(--ease-snap); }
+    .card:hover .launch .arrow, .card:focus-visible .launch .arrow { transform: translateX(6px); }
+
+    /* animated icon details */
+    .draw-squiggle { stroke-dasharray: 60; stroke-dashoffset: 60; animation: squiggle 2.6s ease-in-out infinite; }
+    @keyframes squiggle { 0% { stroke-dashoffset: 60; } 55% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -60; } }
+    .lm-tip { animation: lmPulse 1.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+    .lm-tip:nth-of-type(2) { animation-delay: 0.18s; } .lm-tip:nth-of-type(3) { animation-delay: 0.36s; }
+    .lm-tip:nth-of-type(4) { animation-delay: 0.54s; } .lm-tip:nth-of-type(5) { animation-delay: 0.72s; }
+    @keyframes lmPulse { 50% { opacity: 0.35; transform: scale(0.7); } }
+
+    /* how-it-works strip */
+    .pipeline {
+      display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+      gap: 10px; margin: clamp(26px, 4.5vh, 46px) 0 0;
+      font-family: var(--font-display); font-size: 10px; letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .pl-step {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px;
+      background: var(--chip); border: 1px solid var(--line); color: var(--text-lo);
+      transition: border-color 0.3s, color 0.3s, box-shadow 0.3s;
+    }
+    .pl-step b { color: var(--text-hi); font-weight: 500; }
+    .pl-step.lit { border-color: var(--amber); color: var(--text-hi); box-shadow: 0 0 16px -6px var(--amber); }
+    .pl-arrow { color: var(--text-lo); opacity: 0.6; }
+
+    /* footer */
+    footer {
+      margin-top: clamp(28px, 5vh, 50px);
+      display: flex; align-items: center; gap: 18px; flex-wrap: wrap; justify-content: center;
+      font-size: 12px; color: var(--text-lo);
+    }
+    footer a { color: var(--text-lo); text-decoration: none; border-bottom: 1px dotted var(--text-lo); transition: color 0.25s, border-color 0.25s; }
+    footer a:hover { color: var(--amber); border-color: var(--amber); }
+    footer .sep { opacity: 0.4; }
+
+    @media (prefers-reduced-motion: reduce) {
+      #fx-ambient, .hint .pen, .hero-kicker .dot, .draw-squiggle, .lm-tip { animation: none !important; }
+      #hint { display: none; }   /* the ink feature it advertises is disabled under reduced motion */
+      .card, .launch .arrow { transition: none; }
+    }
+  </style>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />
+</head>
+
+<body>
+  <div id="fx-ambient" aria-hidden="true"></div>
+  <canvas id="ink" aria-hidden="true"></canvas>
+  <div id="fx-vignette" aria-hidden="true"></div>
+
+  <div id="page">
+    <header class="hero">
+      <span class="hero-kicker"><span class="dot"></span> webcam hand-tracking · runs in your browser</span>
+      <h1><span class="a">AIR</span><span class="b">DRAW</span></h1>
+      <p class="tag">
+        <b>Point</b> your finger to draw glowing strokes in the air. <b>Pinch</b> to grab and move them.
+        No installs, no special hardware — just a webcam.
+      </p>
+      <span class="hint" id="hint"><span class="pen">✏️</span> psst — move your mouse, this page is paper</span>
+    </header>
+
+    <main class="cards">
+      <!-- Air Draw -->
+      <a class="card" href="air-draw/" data-tilt aria-label="Air Draw — the drawing app">
+        <div class="card-head">
+          <span class="card-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ff9e3d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 19V8m0 0V4.2a1.3 1.3 0 0 1 2.6 0V12"/>
+              <path class="draw-squiggle" d="M3 21c2.5-2 4.5.5 7-1.5s4.5.5 8-2" stroke-opacity="0.9"/>
+            </svg>
+          </span>
+          <div>
+            <h2>AIR<span>DRAW</span></h2>
+            <p class="sub">The app — draw on yourself</p>
+          </div>
+        </div>
+        <p class="desc">
+          A full-screen mirror where your <b>index finger is the pen</b>. Neon ink, color & width controls,
+          and strokes you can physically grab and rearrange mid-air.
+        </p>
+        <ul class="chips">
+          <li><span aria-hidden="true">☝️</span> point → draw</li>
+          <li><span aria-hidden="true">🤏</span> pinch → grab &amp; move</li>
+          <li><span aria-hidden="true">✊</span> fist-hold → undo</li>
+        </ul>
+        <span class="launch">Launch <span class="arrow" aria-hidden="true">➜</span></span>
+      </a>
+
+      <!-- Hand Vision -->
+      <a class="card vision" href="hand-vision/" data-tilt aria-label="Hand Vision — see what the AI sees">
+        <div class="card-head">
+          <span class="card-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#56e08f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20l-3.5-2M12 20l3.5-2M12 20v-5" stroke-opacity="0.65"/>
+              <path d="M12 15l-4-3.4M12 15l-1-5M12 15l2-5.2M12 15l4.4-3.8M12 15l3.6-1.4" stroke-opacity="0.65"/>
+              <circle class="lm-tip" cx="8" cy="11.6" r="1.5" fill="#56e08f" stroke="none"/>
+              <circle class="lm-tip" cx="11" cy="10" r="1.5" fill="#56e08f" stroke="none"/>
+              <circle class="lm-tip" cx="14" cy="9.8" r="1.5" fill="#56e08f" stroke="none"/>
+              <circle class="lm-tip" cx="16.4" cy="11.2" r="1.5" fill="#56e08f" stroke="none"/>
+              <circle class="lm-tip" cx="15.6" cy="13.6" r="1.3" fill="#56e08f" stroke="none"/>
+              <circle cx="12" cy="20" r="1.6" fill="#56e08f" stroke="none" opacity="0.9"/>
+            </svg>
+          </span>
+          <div>
+            <h2>HAND<span>VISION</span></h2>
+            <p class="sub">The explainer — see what the AI sees</p>
+          </div>
+        </div>
+        <p class="desc">
+          The same engine, X-rayed: <b>21 landmark dots</b> on your live hand, the skeleton, the geometry,
+          and a step-by-step checklist of how each gesture is decided.
+        </p>
+        <ul class="chips">
+          <li><span aria-hidden="true">🔬</span> 21 landmarks live</li>
+          <li><span aria-hidden="true">📐</span> the math, on screen</li>
+          <li><span aria-hidden="true">✌️</span> 9 gestures explained</li>
+        </ul>
+        <span class="launch">Launch <span class="arrow" aria-hidden="true">➜</span></span>
+      </a>
+    </main>
+
+    <div class="pipeline" id="pipeline" role="list" aria-label="How it works">
+      <span class="pl-step" role="listitem"><b><span aria-hidden="true">📷</span> webcam</b> 30 fps</span>
+      <span class="pl-arrow" aria-hidden="true">→</span>
+      <span class="pl-step" role="listitem"><b><span aria-hidden="true">🧠</span> MediaPipe</b> 21 points</span>
+      <span class="pl-arrow" aria-hidden="true">→</span>
+      <span class="pl-step" role="listitem"><b><span aria-hidden="true">📐</span> geometry</b> curls · pinch</span>
+      <span class="pl-arrow" aria-hidden="true">→</span>
+      <span class="pl-step" role="listitem"><b><span aria-hidden="true">🚦</span> FSM</b> debounced intent</span>
+      <span class="pl-arrow" aria-hidden="true">→</span>
+      <span class="pl-step" role="listitem"><b><span aria-hidden="true">✨</span> canvas</b> neon ink</span>
+    </div>
+
+    <footer>
+      <a href="https://github.com/cooldudeayush/Air-Draw">GitHub</a>
+      <span class="sep">·</span>
+      <a href="https://github.com/cooldudeayush/Air-Draw/blob/main/hand-vision/CONCEPT.md" target="_blank" rel="noopener">how it works (plain language)</a>
+      <span class="sep">·</span>
+      <a href="https://github.com/cooldudeayush/Air-Draw/blob/main/plan.md" target="_blank" rel="noopener">design plan</a>
+      <span class="sep">·</span>
+      <span>MediaPipe Hands + vanilla JS · no build step</span>
+    </footer>
+  </div>
+
+  <script>
+    'use strict';
+    /* ============================================================
+       Interactive ink: your cursor IS the pen. Fading neon trail
+       using the same 3-pass glow idea as the app, plus tap sparks.
+       Listens on window; the canvas itself is pointer-events:none,
+       so cards/links stay fully clickable while you draw over them.
+       ============================================================ */
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+
+    // hint copy + dismissal (works even when the ink feature below is disabled)
+    const hint = document.getElementById('hint');
+    const dismissHint = () => hint && hint.classList.add('gone');
+    if (coarsePointer && hint) hint.innerHTML = '<span class="pen">✏️</span> psst — tap anywhere for sparks';
+
+    // The ink trail + tap sparks are the page's dominant motion, so the whole feature is gated
+    // on prefers-reduced-motion (CSS only kills @keyframes; this kills the canvas animation too).
+    if (!reduceMotion) {
+      const ink = document.getElementById('ink');
+      const ctx = ink.getContext('2d');
+      let W = 0, H = 0, dpr = 1;
+      function resize() {
+        W = window.innerWidth; H = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        ink.width = Math.round(W * dpr); ink.height = Math.round(H * dpr);
+        ink.style.width = W + 'px'; ink.style.height = H + 'px';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      const TTL = 2200;                         // ms a trail point lives
+      const GAP_MS = 130;                       // pointer pause = pen lift
+      const trail = [];                         // {x, y, t}
+      const sparks = [];                        // {x, y, vx, vy, t, r, hue}
+      let drawnPts = 0, taps = 0;
+
+      // Stay on the product's ink palette (amber/green/cyan/rose) instead of a full rainbow,
+      // rotating slowly through the swatch hues so it reads as "the app's ink".
+      const DECK_HUES = [32, 140, 196, 340];    // ≈ #ff9e3d, #7CFF6B, #4dd2ff, #ff6b9d
+      const deckHue = (t) => DECK_HUES[Math.floor(t / 4500) % DECK_HUES.length];
+
+      window.addEventListener('pointermove', (e) => {
+        trail.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+        if (trail.length > 500) trail.shift();
+        if (++drawnPts === 40) dismissHint();
+        wake();
+      }, { passive: true });
+
+      window.addEventListener('pointerdown', (e) => {
+        const t = performance.now();
+        const hue = deckHue(t);
+        for (let i = 0; i < 12; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 70 + Math.random() * 200;            // px/s
+          sparks.push({ x: e.clientX, y: e.clientY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+                        t, r: 1.4 + Math.random() * 1.8, hue: hue + (Math.random() - 0.5) * 16 });
+        }
+        if (sparks.length > 240) sparks.splice(0, sparks.length - 240);
+        if (++taps === 3) dismissHint();        // touch users dismiss via taps
+        wake();
+      }, { passive: true });
+
+      function strokeSeg(a, b, w, alpha, color, comp) {
+        ctx.globalCompositeOperation = comp;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+
+      // Self-stopping rAF loop: runs only while there's something to animate, so an idle
+      // tab (especially on mobile) doesn't burn GPU clearing an empty canvas at 60fps.
+      let lastFrame = performance.now();
+      let rafRunning = false;
+      function wake() {
+        if (rafRunning) return;
+        rafRunning = true;
+        lastFrame = performance.now();
+        requestAnimationFrame(frame);
+      }
+      function frame() {
+        const now = performance.now();
+        const dt = Math.min((now - lastFrame) / 1000, 0.05);   // clamp → no physics jump on resume
+        lastFrame = now;
+        ctx.clearRect(0, 0, W, H);
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+        while (trail.length && now - trail[0].t > TTL) trail.shift();
+
+        // neon trail: segment between consecutive points (skip pen-lifts)
+        const baseHue = deckHue(now);
+        for (let i = 1; i < trail.length; i++) {
+          const a = trail[i - 1], b = trail[i];
+          if (b.t - a.t > GAP_MS) continue;                    // pen lifted
+          const age = now - b.t;
+          const fade = 1 - age / TTL;
+          if (fade <= 0) continue;
+          const hue = baseHue + Math.sin(i * 0.12) * 10;        // gentle shimmer around the swatch
+          const wid = 1.5 + 4.5 * fade;
+          strokeSeg(a, b, wid * 3.2, 0.12 * fade, `hsl(${hue} 90% 60%)`, 'lighter');
+          strokeSeg(a, b, wid * 1.7, 0.30 * fade, `hsl(${hue} 90% 62%)`, 'lighter');
+          strokeSeg(a, b, wid,       0.90 * fade, `hsl(${hue} 95% 76%)`, 'source-over');
+        }
+
+        // tap sparks
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const s = sparks[i];
+          const age = now - s.t;
+          if (age > 700) { sparks.splice(i, 1); continue; }
+          const fade = 1 - age / 700;
+          s.x += s.vx * dt; s.y += s.vy * dt;
+          s.vy += 60 * dt;                                       // a whisper of gravity
+          ctx.globalAlpha = 0.85 * fade;
+          ctx.fillStyle = `hsl(${s.hue} 95% 70%)`;
+          ctx.beginPath(); ctx.arc(s.x, s.y, s.r * fade + 0.4, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+
+        if (trail.length === 0 && sparks.length === 0) {        // nothing left → stop
+          ctx.clearRect(0, 0, W, H);
+          rafRunning = false;
+          return;
+        }
+        requestAnimationFrame(frame);
+      }
+      // resume cleanly if the tab is re-shown mid-animation
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && (trail.length || sparks.length)) wake();
+      });
+    }
+
+    /* ============================================================
+       Card tilt + cursor-following highlight (mouse only).
+       ============================================================ */
+    for (const card of document.querySelectorAll('[data-tilt]')) {
+      card.addEventListener('pointermove', (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%');
+        card.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%');
+        if (reduceMotion || e.pointerType !== 'mouse') return;
+        const px = (e.clientX - r.left) / r.width - 0.5;
+        const py = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform =
+          `perspective(900px) rotateY(${(px * 8).toFixed(2)}deg) rotateX(${(-py * 6).toFixed(2)}deg) translateY(-4px)`;
+      });
+      card.addEventListener('pointerleave', () => { card.style.transform = ''; });
+    }
+
+    /* ============================================================
+       Pipeline strip: light the steps up in sequence, on loop.
+       ============================================================ */
+    if (!reduceMotion) {
+      const steps = document.querySelectorAll('#pipeline .pl-step');
+      let lit = 0;
+      setInterval(() => {
+        steps.forEach((s, i) => s.classList.toggle('lit', i === lit));
+        lit = (lit + 1) % steps.length;
+      }, 900);
+    }
+  </script>
+</body>
+</html>
