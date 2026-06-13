@@ -6,10 +6,9 @@ desktop.ini
 .vscode/
 .idea/
 
-# Logs / temp
+# Logs / scratch / temp (any leading-underscore working file)
 *.log
-_audit.*
-_measure.*
+_*
 
 # Dependencies (none used — these apps are CDN-only, no build step)
 node_modules/
